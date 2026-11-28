@@ -11,11 +11,12 @@ This Tampermonkey userscript downloads individual MP3 tracks from purchased cust
 ## Installation
 
 1. Install Tampermonkey in Chrome and allow it to run userscripts. [Tampermonkey setup](https://www.tampermonkey.net/faq.php?locale=en#Q209)
-1. In the Tampermonkey dashboard, create a userscript or open the existing Karaoke Track Downloader.
-1. Open the script source, select **Raw**, then copy the code into the Tampermonkey editor and save. [Userscript source](./karaoke-track-downloader.js)
+1. In the Tampermonkey dashboard, open **Utilities → Import from URL**.
+1. Paste the GitHub Raw URL and select **Install**. If you already have a copy, confirm **Overwrite** to replace it with the GitHub version. [Raw userscript URL](https://raw.githubusercontent.com/daydy16/karaoke-version-auto-downloader/refs/heads/main/karaoke-track-downloader.js)
 1. In Tampermonkey's **Settings**, switch **Config mode** to **Advanced**. In **Downloads**, set **Download Mode** to **Browser API** and check that `.mp3` is allowed. If Chrome asks for download permission, confirm it and reload the song page. [Tampermonkey download setup](https://www.tampermonkey.net/faq.php?locale=en&q=Q302)
 
-Version 2.2.0 and later check GitHub for updates when **Check for updates** is enabled for the script.
+In the script settings, enable **Check for updates** and verify that **Update URL** shows GitHub.
+If Tampermonkey marks the script as locally modified or shows `none` as the update URL, import it again from the URL above.
 Enable **Automatic installation** in Tampermonkey if you want it to install updates automatically. [Tampermonkey update documentation](https://www.tampermonkey.net/documentation.php?locale=en&q=update_url)
 
 ## Usage
