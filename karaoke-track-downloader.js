@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Karaoke Track Downloader
 // @namespace    https://karaoke-version.de/
-// @version      2.3.0
+// @version      2.3.1
 // @description  Lädt die einzelnen Spuren eines gekauften individuellen Playbacks herunter.
 // @match        https://www.karaoke-version.de/custombackingtrack/*/*.html*
 // @match        https://karaoke-version.de/custombackingtrack/*/*.html*
@@ -117,10 +117,11 @@
             const retryAfter = response?.headers.get('Retry-After');
             const serverDelay = /^\d+$/.test(retryAfter) ? Number(retryAfter) * 1000 : Date.parse(retryAfter) - Date.now();
             if (response?.status === 429 || (response?.status === 503 && retryAfter)) {
-                const delay = Number.isFinite(serverDelay) ? Math.max(1000, serverDelay) : 60000;
+                const delay = Number.isFinite(serverDelay) ? Math.max(delays[attempt] || 5000, serverDelay) : 60000;
                 const pause = pauseQueue(`${phase} · ${reason}`, Date.now() + delay);
                 // All mix requests share the lock. A short advertised wait can finish inside it.
-                if (attempt === 0 && followRedirects && retryAfter && delay <= 60000) {
+                // Repeating the exact basket edit sets the same levels on the same purchased song.
+                if (attempt < delays.length && Number.isFinite(serverDelay) && delay <= 60000) {
                     await wait(delay);
                     continue;
                 }
@@ -129,9 +130,10 @@
             if (response?.status === 401 || response?.status === 403) {
                 throw pauseQueue(`${phase} · ${reason}. Bitte Anmeldung und Download auf der Songseite prüfen`);
             }
-            if (attempt === delays.length || (response && !retryable.includes(response.status))) {
+            if (response && !retryable.includes(response.status)) {
                 throw new Error(`${phase} · ${reason}`);
             }
+            if (attempt === delays.length) throw pauseQueue(`${phase} · ${reason}`);
             let delay = delays[attempt];
             if (retryAfter) {
                 if (serverDelay > 60000) throw pauseQueue(`${phase} · ${reason}`, Date.now() + serverDelay);

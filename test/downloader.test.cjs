@@ -15,7 +15,7 @@ class Element {
 function setup({ path = '/custombackingtrack/all-time-low/umbrella.html', purchased = true, mode = 'browser', duplicate = false,
     expectedFolder = 'all-time-low - umbrella', remoteName, cartClass = false, cartHref = false, mixAction = 'editf',
     redirectedOrigin = 'https://www.karaoke-version.de', local = new Map(), session = new Map(),
-    statusReply, pitch = -2 } = {}) {
+    statusReply, basketReply, pitch = -2 } = {}) {
     const location = new URL(path, 'https://www.karaoke-version.de');
     const root = new Element();
     const names = ['Klick', 'Drums', 'Bass', 'E-Gitarre 1', 'E-Gitarre 2'];
@@ -54,7 +54,9 @@ function setup({ path = '/custombackingtrack/all-time-low/umbrella.html', purcha
         },
     };
     const storage = map => ({ getItem: key => map.get(key) ?? null, setItem: (key, value) => map.set(key, value) });
+    let clockOffset = 0;
     const env = {
+        Date: class extends Date { static now() { return Date.now() + clockOffset; } },
         localStorage: storage(local), sessionStorage: storage(session),
         DOMParser: class {
             parseFromString(body) {
@@ -63,7 +65,7 @@ function setup({ path = '/custombackingtrack/all-time-low/umbrella.html', purcha
             }
         },
         URL, URLSearchParams, location, AbortSignal, clearTimeout,
-        setTimeout(fn, ms) { return setTimeout(fn, ms >= 180000 ? 100000 : 0); },
+        setTimeout(fn, ms) { return setTimeout(() => { clockOffset += ms; fn(); }, ms >= 180000 ? 100000 : 0); },
         unsafeWindow: { mixer },
         document: {
             querySelector: () => root,
@@ -95,8 +97,10 @@ function setup({ path = '/custombackingtrack/all-time-low/umbrella.html', purcha
                 assert.equal(url.searchParams.get('trackslevels'), names.map((_, i) => `${i + 1},${i + 1 === currentTrack ? 100 : 0}`).join('.'));
                 const count = (basketAttempts.get(currentTrack) || 0) + 1;
                 basketAttempts.set(currentTrack, count);
+                const alternate = basketReply?.(currentTrack, count);
+                if (alternate) return response(alternate.status, alternate.headers);
                 if (currentTrack === 1 && count === 1) return response(503);
-                if (currentTrack === 4 && failedMix) return response(503);
+                if (currentTrack === 4 && failedMix) return response(422);
                 return response(200);
             }
             const alternate = statusReply?.(currentTrack, url);
@@ -198,7 +202,7 @@ test('recovers from a 503, polls, limits overlap, and retries only failed tracks
     await Promise.all([batch, redundantStart]);
     assert.equal(run.summary.textContent, '3 von 5 gespeichert · 2 fehlgeschlagen');
     assert.equal(run.basketAttempts.get(1), 2);
-    assert.equal(run.basketAttempts.get(4), 3);
+    assert.equal(run.basketAttempts.get(4), 1);
     assert.ok(run.calls.some(url => url.pathname === '/my/waitfor_build_multi.php'));
     assert.ok(run.maxActive() > 1);
     assert.ok(run.maxActive() <= 2);
@@ -325,4 +329,21 @@ test('a change of pitch enables downloading again after a completed batch', asyn
     run.mixer.pitch = -2;
     run.root.callbacks.click();
     assert.equal(run.summary.textContent, '5 von 5 gespeichert');
+});
+
+test('observed first-byte timeout with Retry-After zero retries the identical basket edit', async () => {
+    const run = setup({ basketReply: (track, count) => track === 2 && count === 1 && { status: 503, headers: { 'Retry-After': '0' } } });
+    run.fixFailures();
+    await run.start.callbacks.click();
+    assert.equal(run.basketAttempts.get(2), 2);
+    const edits = run.calls.filter(url => url.pathname === '/basket.php' && url.searchParams.get('trackslevels').includes('2,100'));
+    assert.equal(edits[0].href, edits[1].href);
+    assert.equal(run.summary.textContent, '5 von 5 gespeichert');
+});
+
+test('persistent origin failures stop the batch after bounded retries', async () => {
+    const run = setup({ basketReply: () => ({ status: 503 }) });
+    await run.start.callbacks.click();
+    assert.deepEqual([...run.basketAttempts.entries()], [[1, 3]]);
+    assert.match(run.summary.textContent, /0 von 5 gespeichert .*Pausiert.*503/);
 });
