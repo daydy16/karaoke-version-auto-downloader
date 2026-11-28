@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Karaoke Track Downloader
 // @namespace    https://karaoke-version.de/
-// @version      2.1.0
+// @version      2.2.0
 // @description  Lädt die einzelnen Spuren eines gekauften individuellen Playbacks herunter.
 // @match        https://www.karaoke-version.de/custombackingtrack/*/*.html*
 // @match        https://karaoke-version.de/custombackingtrack/*/*.html*
@@ -10,7 +10,8 @@
 // @grant        unsafeWindow
 // @grant        GM_download
 // @grant        GM_info
-// @downloadURL  none
+// @updateURL    https://raw.githubusercontent.com/daydy16/karaoke-version-auto-downloader/refs/heads/main/karaoke-track-downloader.js
+// @downloadURL  https://raw.githubusercontent.com/daydy16/karaoke-version-auto-downloader/refs/heads/main/karaoke-track-downloader.js
 // ==/UserScript==
 
 (() => {

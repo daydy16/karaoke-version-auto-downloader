@@ -15,6 +15,9 @@ This Tampermonkey userscript downloads individual MP3 tracks from purchased cust
 1. Open the script source, select **Raw**, then copy the code into the Tampermonkey editor and save. [Userscript source](./karaoke-track-downloader.js)
 1. In Tampermonkey's **Settings**, switch **Config mode** to **Advanced**. In **Downloads**, set **Download Mode** to **Browser API** and check that `.mp3` is allowed. If Chrome asks for download permission, confirm it and reload the song page. [Tampermonkey download setup](https://www.tampermonkey.net/faq.php?locale=en&q=Q302)
 
+Version 2.2.0 and later check GitHub for updates when **Check for updates** is enabled for the script.
+Enable **Automatic installation** in Tampermonkey if you want it to install updates automatically. [Tampermonkey update documentation](https://www.tampermonkey.net/documentation.php?locale=en&q=update_url)
+
 ## Usage
 
 1. Sign in to karaoke-version.de and open a custom backing track you have purchased.
