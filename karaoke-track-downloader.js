@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Karaoke Track Downloader
 // @namespace    https://karaoke-version.de/
-// @version      2.0.0
+// @version      2.1.0
 // @description  Lädt die einzelnen Spuren eines gekauften individuellen Playbacks herunter.
 // @match        https://www.karaoke-version.de/custombackingtrack/*/*.html*
 // @match        https://karaoke-version.de/custombackingtrack/*/*.html*
@@ -16,7 +16,8 @@
 (() => {
     'use strict';
 
-    if (!/^\/custombackingtrack\/[^/]+\/[^/]+\.html$/.test(location.pathname)) return;
+    const songPage = /^\/custombackingtrack\/([^/]+)\/([^/]+)\.html$/.exec(location.pathname);
+    if (!songPage) return;
 
     const browserDownloads = 2;
     const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -147,15 +148,21 @@
         }
     }
 
-    function saveTrack(url) {
-        const encodedName = url.pathname.split('/').at(-1);
-        let name;
+    function decodeUrlSegment(value) {
         try {
-            name = decodeURIComponent(encodedName);
+            return decodeURIComponent(value);
         } catch {
-            name = encodedName;
+            return value;
         }
-        name = name.replace(/[<>:"/\\|?*\u0000-\u001F]/g, '_').replace(/^\.+/, '_');
+    }
+
+    function safePathSegment(value) {
+        return value.replace(/[<>:"/\\|?*\u0000-\u001F]/g, '_')
+            .trim().replace(/^\.+/, '_').replace(/[. ]+$/, '');
+    }
+
+    function saveTrack(url, folder) {
+        const filename = safePathSegment(decodeUrlSegment(url.pathname.split('/').at(-1)));
 
         return new Promise((resolve, reject) => {
             const fail = message => reject(new Error(message));
@@ -167,7 +174,7 @@
             try {
                 download = GM_download({
                     url: url.href,
-                    name,
+                    name: `${folder}/${filename}`,
                     saveAs: false,
                     conflictAction: 'uniquify',
                     onload: () => { clearTimeout(timeout); resolve(); },
@@ -185,6 +192,9 @@
     }
 
     function mount(mixer, tracks) {
+        const [, artist, song] = songPage;
+        const folderName = safePathSegment(`${decodeUrlSegment(artist)} - ${decodeUrlSegment(song)}`);
+        const folder = `Karaoke-Version Downloads/${folderName}`;
         const panel = document.createElement('section');
         panel.id = 'kv-track-downloader';
         panel.style.cssText = 'margin:16px 0 0;padding:12px;border-top:1px solid #aaa';
@@ -266,7 +276,7 @@
                         }
                         issued.set(fileKey, track.key);
                         mark(track, 'saving', 'Chrome lädt die Datei');
-                        const transfer = saveTrack(url)
+                        const transfer = saveTrack(url, folder)
                             .then(() => mark(track, 'done', 'Gespeichert'))
                             .catch(error => mark(track, 'failed', error.message))
                             .finally(() => active.delete(transfer));

@@ -19,7 +19,7 @@ This Tampermonkey userscript downloads individual MP3 tracks from purchased cust
 
 1. Sign in to karaoke-version.de and open a custom backing track you have purchased.
 1. Below the mixer, open **Spuren und Downloadstatus** if you want to choose specific tracks. All tracks are selected by default.
-1. Click **Spuren herunterladen**. Chrome saves confirmed downloads to its default download folder.
+1. Click **Spuren herunterladen**. Chrome creates `Karaoke-Version Downloads` inside its default download folder and groups the MP3s by artist and song, for example `Karaoke-Version Downloads/all-time-low - umbrella/`.
 1. If a track fails, check its status and use **erneut versuchen** to retry it.
 
 ## Disclaimer
