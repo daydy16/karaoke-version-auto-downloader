@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Karaoke Track Downloader
 // @namespace    https://karaoke-version.de/
-// @version      2.2.1
+// @version      2.3.0
 // @description  Lädt die einzelnen Spuren eines gekauften individuellen Playbacks herunter.
 // @match        https://www.karaoke-version.de/custombackingtrack/*/*.html*
 // @match        https://karaoke-version.de/custombackingtrack/*/*.html*
@@ -80,8 +80,22 @@
         return { params: config.params, begin, pitch: mixer.pitch };
     }
 
+    const pauseKey = 'kv-track-downloader:pause';
+    class QueuePause extends Error {}
+
+    function pauseQueue(reason, until = Date.now() + 60000) {
+        const message = `${reason} · Frühester neuer Versuch: ${new Date(until).toLocaleString('de-DE')}.`;
+        localStorage.setItem(pauseKey, JSON.stringify({ until, message }));
+        return new QueuePause(message);
+    }
+
+    function checkQueue() {
+        const pause = JSON.parse(localStorage.getItem(pauseKey) || 'null');
+        if (pause?.until > Date.now()) throw new QueuePause(pause.message);
+    }
+
     async function request(url, phase, { followRedirects = false } = {}) {
-        const retryable = [408, 429, 500, 502, 503, 504];
+        const retryable = [408, 500, 502, 503, 504];
         const delays = [2000, 5000];
         for (let attempt = 0; ; attempt++) {
             let response;
@@ -100,14 +114,27 @@
             if (response?.ok) return response;
 
             const reason = response ? `HTTP ${response.status}` : 'Netzwerkfehler oder Zeitüberschreitung';
+            const retryAfter = response?.headers.get('Retry-After');
+            const serverDelay = /^\d+$/.test(retryAfter) ? Number(retryAfter) * 1000 : Date.parse(retryAfter) - Date.now();
+            if (response?.status === 429 || (response?.status === 503 && retryAfter)) {
+                const delay = Number.isFinite(serverDelay) ? Math.max(1000, serverDelay) : 60000;
+                const pause = pauseQueue(`${phase} · ${reason}`, Date.now() + delay);
+                // All mix requests share the lock. A short advertised wait can finish inside it.
+                if (attempt === 0 && followRedirects && retryAfter && delay <= 60000) {
+                    await wait(delay);
+                    continue;
+                }
+                throw pause;
+            }
+            if (response?.status === 401 || response?.status === 403) {
+                throw pauseQueue(`${phase} · ${reason}. Bitte Anmeldung und Download auf der Songseite prüfen`);
+            }
             if (attempt === delays.length || (response && !retryable.includes(response.status))) {
                 throw new Error(`${phase} · ${reason}`);
             }
-            const retryAfter = response?.headers.get('Retry-After');
             let delay = delays[attempt];
             if (retryAfter) {
-                const serverDelay = /^\d+$/.test(retryAfter) ? Number(retryAfter) * 1000 : Date.parse(retryAfter) - Date.now();
-                if (serverDelay > 60000) throw new Error(`${phase} · ${reason}, später erneut versuchen`);
+                if (serverDelay > 60000) throw pauseQueue(`${phase} · ${reason}`, Date.now() + serverDelay);
                 if (Number.isFinite(serverDelay)) delay = Math.max(delay, serverDelay);
             }
             await wait(delay);
@@ -115,6 +142,7 @@
     }
 
     async function renderTrack(track, tracks, config) {
+        checkQueue();
         const mix = new URL('/basket.php', location.origin);
         const trackslevels = tracks.map(item => `${item.key},${item === track ? 100 : 0}`).join('.');
         const pannings = tracks.map(item => `${item.key},0`).join('.');
@@ -128,12 +156,33 @@
         await request(mix, 'Mix speichern');
 
         let statusUrl = config.begin;
+        let incompleteResponses = 0;
         const deadline = Date.now() + 150000;
         for (;;) {
             // When a mix finishes, the status endpoint can redirect to the final download response.
             const response = await request(statusUrl, 'MP3 vorbereiten', { followRedirects: true });
             const responseUrl = sameOriginUrl(response.url, statusUrl);
-            const file = response.headers.get('x-file-href');
+            let file = response.headers.get('x-file-href');
+            // The website spells this response header "mutli".
+            const next = response.headers.get('x-mutli-building');
+            if (!file && !next) {
+                const html = new DOMParser().parseFromString(await response.text(), 'text/html');
+                file = [...html.querySelectorAll('a[href]')].find(link =>
+                    /^(?:die )?datei manuell herunterladen$/i.test(link.textContent.trim())
+                )?.getAttribute('href');
+                if (!file) {
+                    const notice = html.querySelector('[role="alert"], .alert-danger, .alert-warning, h1, h2, h3')
+                        ?.textContent.trim().replace(/\s+/g, ' ').slice(0, 180);
+                    if (notice || incompleteResponses >= 2 || Date.now() + 10000 >= deadline) {
+                        throw pauseQueue(notice || 'Die Seite meldet keinen Downloadstatus');
+                    }
+                    // Recheck this purchased mix without submitting it a second time.
+                    incompleteResponses++;
+                    statusUrl = config.begin;
+                    await wait(10000);
+                    continue;
+                }
+            }
             if (file) {
                 const url = new URL(file, responseUrl);
                 const isFileHost = url.origin === location.origin || /(^|\.)recis\.io$/.test(url.hostname);
@@ -144,10 +193,7 @@
                 return url;
             }
 
-            // The website spells this response header "mutli".
-            const next = response.headers.get('x-mutli-building');
-            if (!next) throw new Error('Der Server hat weder eine MP3 noch einen laufenden Auftrag gemeldet.');
-            if (Date.now() + 10000 >= deadline) throw new Error('Die MP3-Erzeugung dauert zu lange.');
+            if (Date.now() + 10000 >= deadline) throw pauseQueue('Die MP3-Erzeugung dauert zu lange');
             statusUrl = sameOriginUrl(next, responseUrl);
             await wait(10000);
         }
@@ -196,7 +242,7 @@
         });
     }
 
-    function mount(mixer, tracks) {
+    function mount(mixer, tracks, initialConfig) {
         const [, artist, song] = songPage;
         const folderName = safePathSegment(`${decodeUrlSegment(artist)} - ${decodeUrlSegment(song)}`);
         const folder = `Karaoke-Version Downloads/${folderName}`;
@@ -214,6 +260,21 @@
         const active = new Set();
         const issued = new Map();
         let running = false;
+        let paused = '';
+        const progressKey = config => JSON.stringify(['kv-track-downloader', config.params.prodid, config.pitch,
+            tracks.map(track => track.name)]);
+        let key = progressKey(initialConfig);
+        function restoreProgress() {
+            let saved = new Set();
+            try {
+                saved = new Set(JSON.parse(sessionStorage.getItem(key) || '[]'));
+            } catch { /* The current tab can still track its downloads in memory. */ }
+            for (const track of tracks) {
+                const done = saved.has(track.key);
+                Object.assign(track, { status: done ? 'done' : 'pending', message: done ? 'Gespeichert' : '' });
+            }
+        }
+        restoreProgress();
 
         for (const track of tracks) {
             const item = document.createElement('li');
@@ -239,7 +300,7 @@
             start.disabled = running || selected === 0;
             start.textContent = running ? 'Spuren werden verarbeitet …'
                 : `${selected} ${selected === 1 ? 'Spur' : 'Spuren'} ${failed ? 'erneut versuchen' : 'herunterladen'}`;
-            summary.textContent = message || `${done} von ${tracks.length} gespeichert${failed ? ` · ${failed} fehlgeschlagen` : ''}`;
+            summary.textContent = message || [`${done} von ${tracks.length} gespeichert${failed ? ` · ${failed} fehlgeschlagen` : ''}`, paused].filter(Boolean).join(' · ');
             for (const track of tracks) {
                 track.check.disabled = running || track.status === 'done';
                 track.result.textContent = track.message ? ` – ${track.message}` : '';
@@ -248,6 +309,12 @@
 
         function mark(track, status, message) {
             Object.assign(track, { status, message });
+            if (status === 'done') {
+                const saved = tracks.filter(item => item.status === 'done').map(item => item.key);
+                try {
+                    sessionStorage.setItem(key, JSON.stringify(saved));
+                } catch { /* Chrome has already confirmed the file was saved. */ }
+            }
             update();
         }
 
@@ -262,13 +329,18 @@
                 return;
             }
 
-            const selected = tracks.filter(track => track.status !== 'done' && track.check.checked);
-            if (!selected.length) return;
             running = true;
+            paused = '';
             details.open = true;
             update();
             try {
                 const config = readMixConfig(mixer);
+                if (key !== progressKey(config)) {
+                    key = progressKey(config);
+                    issued.clear();
+                    restoreProgress();
+                }
+                const selected = tracks.filter(track => track.status !== 'done' && track.check.checked);
                 for (const track of selected) {
                     if (active.size >= browserDownloads) await Promise.race(active);
                     mark(track, 'rendering', 'Wartet auf Mixer oder MP3');
@@ -287,17 +359,34 @@
                             .finally(() => active.delete(transfer));
                         active.add(transfer);
                     } catch (error) {
+                        if (error instanceof QueuePause) {
+                            paused = `Pausiert: ${error.message}`;
+                            mark(track, 'pending', 'Ausstehend');
+                            break;
+                        }
                         mark(track, 'failed', error.message);
                     }
                 }
                 await Promise.all(active);
                 running = false;
+                refreshPitch();
                 update();
             } catch (error) {
                 running = false;
                 update(error.message);
             }
         });
+        function refreshPitch() {
+            if (running) return;
+            const nextKey = progressKey({ ...initialConfig, pitch: mixer.pitch });
+            if (nextKey === key) return;
+            key = nextKey;
+            paused = '';
+            issued.clear();
+            restoreProgress();
+            update();
+        }
+        mixerBox.addEventListener('click', refreshPitch);
         update();
     }
 
@@ -307,12 +396,9 @@
             const tracks = findTracks(mixer);
             if (tracks) {
                 if (document.getElementById('kv-track-downloader')) return;
-                try {
-                    readMixConfig(mixer);
-                } catch {
-                    return;
-                }
-                mount(mixer, tracks);
+                let config;
+                try { config = readMixConfig(mixer); } catch { return; }
+                mount(mixer, tracks, config);
                 return;
             }
             await wait(250);

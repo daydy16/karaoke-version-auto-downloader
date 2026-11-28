@@ -24,7 +24,8 @@ Enable **Automatic installation** in Tampermonkey if you want it to install upda
 1. Sign in to karaoke-version.de and open a custom backing track you have purchased.
 1. Below the mixer, open **Spuren und Downloadstatus** if you want to choose specific tracks. All tracks are selected by default.
 1. Click **Spuren herunterladen**. Chrome creates `Karaoke-Version Downloads` inside its default download folder and groups the MP3s by artist and song, for example `Karaoke-Version Downloads/all-time-low - umbrella/`.
-1. If a track fails, check its status and use **erneut versuchen** to retry it.
+1. If the server briefly returns an empty status, the script checks the same mix again. If the service reports a limit or keeps returning an unknown status, the queue pauses. Follow the message and click the download button to continue with the remaining tracks.
+1. The tab remembers confirmed transfers for each purchased song and pitch across reloads. A new tab can start a fresh batch. A download made with a version older than 2.3 has no saved record after a reload.
 
 ## Disclaimer
 
