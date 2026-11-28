@@ -22,7 +22,8 @@
     const browserDownloads = 2;
     const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
     const mixerBox = document.querySelector('#html-mixer');
-    const buttonSelector = 'a.download[id^="link_addcart_"][onclick*="mixer.getMix()"]';
+    const buttonSelector = 'a.download[id^="link_addcart_"][onclick*="mixer.getMix()"]' +
+        ':not(.addtocart):not([href*="bkac=add"])';
     if (!mixerBox?.querySelector(buttonSelector)) return;
 
     function findTracks(mixer) {
@@ -301,7 +302,13 @@
             const mixer = unsafeWindow.mixer;
             const tracks = findTracks(mixer);
             if (tracks) {
-                if (!document.getElementById('kv-track-downloader')) mount(mixer, tracks);
+                if (document.getElementById('kv-track-downloader')) return;
+                try {
+                    readMixConfig(mixer);
+                } catch {
+                    return;
+                }
+                mount(mixer, tracks);
                 return;
             }
             await wait(250);
