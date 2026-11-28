@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Karaoke Track Downloader
 // @namespace    https://karaoke-version.de/
-// @version      2.2.0
+// @version      2.2.1
 // @description  Lädt die einzelnen Spuren eines gekauften individuellen Playbacks herunter.
 // @match        https://www.karaoke-version.de/custombackingtrack/*/*.html*
 // @match        https://karaoke-version.de/custombackingtrack/*/*.html*
@@ -80,7 +80,7 @@
         return { params: config.params, begin, pitch: mixer.pitch };
     }
 
-    async function request(url, phase) {
+    async function request(url, phase, { followRedirects = false } = {}) {
         const retryable = [408, 429, 500, 502, 503, 504];
         const delays = [2000, 5000];
         for (let attempt = 0; ; attempt++) {
@@ -88,7 +88,8 @@
             try {
                 response = await fetch(url, {
                     credentials: 'same-origin',
-                    redirect: 'error',
+                    mode: 'same-origin',
+                    redirect: followRedirects ? 'follow' : 'error',
                     cache: 'no-store',
                     headers: { 'X-Requested-With': 'XMLHttpRequest' },
                     signal: AbortSignal.timeout(20000),
@@ -129,10 +130,12 @@
         let statusUrl = config.begin;
         const deadline = Date.now() + 150000;
         for (;;) {
-            const response = await request(statusUrl, 'MP3 vorbereiten');
+            // When a mix finishes, the status endpoint can redirect to the final download response.
+            const response = await request(statusUrl, 'MP3 vorbereiten', { followRedirects: true });
+            const responseUrl = sameOriginUrl(response.url, statusUrl);
             const file = response.headers.get('x-file-href');
             if (file) {
-                const url = new URL(file, statusUrl);
+                const url = new URL(file, responseUrl);
                 const isFileHost = url.origin === location.origin || /(^|\.)recis\.io$/.test(url.hostname);
                 if (url.protocol !== 'https:' || !isFileHost || url.username || url.password ||
                     !/\.mp3$/i.test(url.pathname)) {
@@ -145,7 +148,7 @@
             const next = response.headers.get('x-mutli-building');
             if (!next) throw new Error('Der Server hat weder eine MP3 noch einen laufenden Auftrag gemeldet.');
             if (Date.now() + 10000 >= deadline) throw new Error('Die MP3-Erzeugung dauert zu lange.');
-            statusUrl = sameOriginUrl(next, statusUrl);
+            statusUrl = sameOriginUrl(next, responseUrl);
             await wait(10000);
         }
     }
