@@ -1,111 +1,302 @@
 // ==UserScript==
 // @name         Karaoke Track Downloader
 // @namespace    https://karaoke-version.de/
-// @version      1.1
-// @description  Automates downloading individual tracks from karaoke-version.de
-// @match        https://www.karaoke-version.de/custombackingtrack/*
-// @grant        none
+// @version      2.0.0
+// @description  Lädt die einzelnen Spuren eines gekauften individuellen Playbacks herunter.
+// @match        https://www.karaoke-version.de/custombackingtrack/*/*.html*
+// @match        https://karaoke-version.de/custombackingtrack/*/*.html*
+// @run-at       document-idle
+// @noframes
+// @grant        unsafeWindow
+// @grant        GM_download
+// @grant        GM_info
+// @downloadURL  none
 // ==/UserScript==
 
-(function() {
+(() => {
     'use strict';
-    console.log("Script started: Initializing automation...");
 
-    // Utility function: Wait for a specific element in the DOM
-    function waitForElement(selector, timeout = 30000) {
-        return new Promise((resolve, reject) => {
-            let elapsedTime = 0;
-            const intervalTime = 500;
+    if (!/^\/custombackingtrack\/[^/]+\/[^/]+\.html$/.test(location.pathname)) return;
 
-            const timer = setInterval(() => {
-                elapsedTime += intervalTime;
-                const element = document.querySelector(selector);
-                if (element) {
-                    clearInterval(timer);
-                    resolve(element);
-                } else if (elapsedTime >= timeout) {
-                    clearInterval(timer);
-                    reject(new Error(`Timeout: Element "${selector}" not found within ${timeout}ms.`));
-                }
-            }, intervalTime);
+    const browserDownloads = 2;
+    const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+    const mixerBox = document.querySelector('#html-mixer');
+    const buttonSelector = 'a.download[id^="link_addcart_"][onclick*="mixer.getMix()"]';
+    if (!mixerBox?.querySelector(buttonSelector)) return;
+
+    function findTracks(mixer) {
+        const rows = [...mixerBox.querySelectorAll('.mixer .track[data-index]')];
+        if (!mixer?.tracks?.length || mixer.tracks.length !== rows.length) return null;
+
+        const tracks = mixer.tracks.map((track, index) => {
+            const row = track.element;
+            if (!rows.includes(row) || row.dataset.index !== String(index)) return null;
+            const caption = row.querySelector('.track__caption');
+            const label = caption?.querySelector('.custom__mixer-track-caption-name') || caption;
+            const name = label?.textContent.trim() || `Spur ${index + 1}`;
+            return { key: index + 1, name, status: 'pending' };
         });
+        return tracks.every(Boolean) ? tracks : null;
     }
 
-    // Gather all solo buttons
-    const soloButtons = document.querySelectorAll('.track__solo');
-    console.log(`Found solo buttons: ${soloButtons.length}`);
-
-    // Reset function: Deselects any pre-selected tracks
-    function resetAllSolos() {
-        console.log("→ Resetting all solo buttons (deselecting tracks if necessary)");
-        soloButtons.forEach((btn) => {
-            btn.click(); // Toggle all buttons to ensure no track is selected
-        });
+    function sameOriginUrl(value, base) {
+        const url = new URL(value, base);
+        if (url.origin !== location.origin || url.username || url.password) {
+            throw new Error('Unerwartete Adresse für die Mix-Erzeugung.');
+        }
+        return url;
     }
 
-    let index = 0; // Start index
-
-    async function downloadNextTrack() {
-        if (index >= soloButtons.length) {
-            console.log("All tracks have been downloaded. Exiting...");
-            return;
+    function readMixConfig(mixer) {
+        if (!mixerBox.querySelector(buttonSelector) || typeof mixer.getMixCallback !== 'function') {
+            throw new Error('Der Download ist für diesen Mixer nicht verfügbar.');
         }
 
-        console.log(`Starting download for track index: ${index}`);
-
-        // 1. Enable solo mode for the current track
-        console.log("→ Enabling solo mode for index: " + index);
-        soloButtons[index].click();
-
-        // 2. Wait briefly to allow the page to process the change
-        await new Promise(resolve => setTimeout(resolve, 2000));
-
-        // 3. Find the download button
-        const downloadButton = document.querySelector('a.download');
-        if (!downloadButton) {
-            console.error("Download button not found. Aborting!");
-            return;
-        }
-        console.log("→ Clicking the download button");
-        downloadButton.click();
-
-        // 4. Wait for the download overlay (begin-download--ajax)
-        console.log("→ Waiting for the download overlay: .begin-download.begin-download--ajax");
+        // The site's callback supplies the identifiers for the purchased copy.
+        // Give it a temporary parameter object so the visible mixer keeps its state.
+        const originalParams = mixer.parameters;
+        const originalUri = mixer.uri;
+        let config;
         try {
-            await waitForElement(".begin-download.begin-download--ajax", 30000);
-        } catch (err) {
-            console.error(err.message);
-            console.error("Download overlay did not appear in time. Aborting!");
-            return;
+            mixer.parameters = { ...originalParams };
+            mixer.getMixCallback();
+            config = { params: { ...mixer.parameters }, uri: mixer.uri };
+        } finally {
+            mixer.parameters = originalParams;
+            mixer.uri = originalUri;
         }
 
-        // 5. Wait 10 seconds for the actual MP3 download to start
-        console.log("→ Download overlay detected. Waiting 10 seconds...");
-        await new Promise(resolve => setTimeout(resolve, 10000));
-
-        // 6. Disable solo mode and move to the next track
-        console.log("→ Disabling solo mode for track index: " + index);
-        soloButtons[index].click();
-        index++;
-
-        // Start the next download
-        downloadNextTrack();
+        const begin = sameOriginUrl(config.uri, location.href);
+        const { bkac, method, famid, s, prodid } = config.params;
+        if (bkac !== 'editf' || method !== 'ajax' || Number(famid) !== 5 ||
+            !/^[1-9]\d*$/.test(String(s)) || !/^[1-9]\d*$/.test(String(prodid)) ||
+            begin.pathname !== '/my/begin_download.html' ||
+            begin.searchParams.get('id') !== String(prodid) || begin.searchParams.get('famid') !== '5') {
+            throw new Error('Die Seite hat keinen erkannten Download für ein gekauftes Playback geliefert.');
+        }
+        return { params: config.params, begin, pitch: mixer.pitch };
     }
 
-    // Confirmation prompt before starting the script
-    const userConfirmed = confirm("Do you want to start downloading tracks?");
-    if (userConfirmed) {
-        console.log("User confirmed. Starting automation...");
-        
-        // Reset all tracks before starting
-        resetAllSolos();
+    async function request(url, phase) {
+        const retryable = [408, 429, 500, 502, 503, 504];
+        const delays = [2000, 5000];
+        for (let attempt = 0; ; attempt++) {
+            let response;
+            try {
+                response = await fetch(url, {
+                    credentials: 'same-origin',
+                    redirect: 'error',
+                    cache: 'no-store',
+                    headers: { 'X-Requested-With': 'XMLHttpRequest' },
+                    signal: AbortSignal.timeout(20000),
+                });
+            } catch {
+                // Network failures use the same bounded backoff as transient HTTP errors.
+            }
+            if (response?.ok) return response;
 
-        // Wait a bit for the reset to complete, then start automation
-        setTimeout(() => {
-            console.log("Starting automation after reset...");
-            downloadNextTrack();
-        }, 2000);
-    } else {
-        console.log("User declined. Script will not proceed.");
+            const reason = response ? `HTTP ${response.status}` : 'Netzwerkfehler oder Zeitüberschreitung';
+            if (attempt === delays.length || (response && !retryable.includes(response.status))) {
+                throw new Error(`${phase} · ${reason}`);
+            }
+            const retryAfter = response?.headers.get('Retry-After');
+            let delay = delays[attempt];
+            if (retryAfter) {
+                const serverDelay = /^\d+$/.test(retryAfter) ? Number(retryAfter) * 1000 : Date.parse(retryAfter) - Date.now();
+                if (serverDelay > 60000) throw new Error(`${phase} · ${reason}, später erneut versuchen`);
+                if (Number.isFinite(serverDelay)) delay = Math.max(delay, serverDelay);
+            }
+            await wait(delay);
+        }
     }
+
+    async function renderTrack(track, tracks, config) {
+        const mix = new URL('/basket.php', location.origin);
+        const trackslevels = tracks.map(item => `${item.key},${item === track ? 100 : 0}`).join('.');
+        const pannings = tracks.map(item => `${item.key},0`).join('.');
+        mix.search = new URLSearchParams({
+            ...config.params,
+            trackslevels,
+            pannings,
+            precount: 0,
+            pitch: config.pitch,
+        });
+        await request(mix, 'Mix speichern');
+
+        let statusUrl = config.begin;
+        const deadline = Date.now() + 150000;
+        for (;;) {
+            const response = await request(statusUrl, 'MP3 vorbereiten');
+            const file = response.headers.get('x-file-href');
+            if (file) {
+                const url = new URL(file, statusUrl);
+                const isFileHost = url.origin === location.origin || /(^|\.)recis\.io$/.test(url.hostname);
+                if (url.protocol !== 'https:' || !isFileHost || url.username || url.password ||
+                    !/\.mp3$/i.test(url.pathname)) {
+                    throw new Error('Die Seite hat keinen erkannten MP3-Dateilink geliefert.');
+                }
+                return url;
+            }
+
+            // The website spells this response header "mutli".
+            const next = response.headers.get('x-mutli-building');
+            if (!next) throw new Error('Der Server hat weder eine MP3 noch einen laufenden Auftrag gemeldet.');
+            if (Date.now() + 10000 >= deadline) throw new Error('Die MP3-Erzeugung dauert zu lange.');
+            statusUrl = sameOriginUrl(next, statusUrl);
+            await wait(10000);
+        }
+    }
+
+    function saveTrack(url) {
+        const encodedName = url.pathname.split('/').at(-1);
+        let name;
+        try {
+            name = decodeURIComponent(encodedName);
+        } catch {
+            name = encodedName;
+        }
+        name = name.replace(/[<>:"/\\|?*\u0000-\u001F]/g, '_').replace(/^\.+/, '_');
+
+        return new Promise((resolve, reject) => {
+            const fail = message => reject(new Error(message));
+            let download;
+            const timeout = setTimeout(() => {
+                fail('Chrome hat den Download nach 3 Minuten nicht bestätigt.');
+                download?.abort?.();
+            }, 180000);
+            try {
+                download = GM_download({
+                    url: url.href,
+                    name,
+                    saveAs: false,
+                    conflictAction: 'uniquify',
+                    onload: () => { clearTimeout(timeout); resolve(); },
+                    onerror: result => {
+                        clearTimeout(timeout);
+                        fail(`Download fehlgeschlagen (${result?.error || 'Chrome'}).`);
+                    },
+                    ontimeout: () => { clearTimeout(timeout); fail('Zeitüberschreitung beim Download.'); },
+                });
+            } catch (error) {
+                clearTimeout(timeout);
+                reject(error);
+            }
+        });
+    }
+
+    function mount(mixer, tracks) {
+        const panel = document.createElement('section');
+        panel.id = 'kv-track-downloader';
+        panel.style.cssText = 'margin:16px 0 0;padding:12px;border-top:1px solid #aaa';
+        const start = document.createElement('button');
+        start.type = 'button';
+        const summary = document.createElement('p');
+        summary.setAttribute('role', 'status');
+        const details = document.createElement('details');
+        const title = document.createElement('summary');
+        title.textContent = `${tracks.length} Spuren und Downloadstatus`;
+        const list = document.createElement('ul');
+        const active = new Set();
+        const issued = new Map();
+        let running = false;
+
+        for (const track of tracks) {
+            const item = document.createElement('li');
+            const label = document.createElement('label');
+            const check = document.createElement('input');
+            check.type = 'checkbox';
+            check.checked = true;
+            check.addEventListener('change', () => update());
+            const result = document.createElement('span');
+            label.append(check, ` ${track.name}`);
+            item.append(label, result);
+            list.append(item);
+            Object.assign(track, { check, result });
+        }
+        details.append(title, list);
+        panel.append(start, summary, details);
+        mixerBox.append(panel);
+
+        function update(message) {
+            const done = tracks.filter(track => track.status === 'done').length;
+            const failed = tracks.filter(track => track.status === 'failed').length;
+            const selected = tracks.filter(track => track.status !== 'done' && track.check.checked).length;
+            start.disabled = running || selected === 0;
+            start.textContent = running ? 'Spuren werden verarbeitet …'
+                : `${selected} ${selected === 1 ? 'Spur' : 'Spuren'} ${failed ? 'erneut versuchen' : 'herunterladen'}`;
+            summary.textContent = message || `${done} von ${tracks.length} gespeichert${failed ? ` · ${failed} fehlgeschlagen` : ''}`;
+            for (const track of tracks) {
+                track.check.disabled = running || track.status === 'done';
+                track.result.textContent = track.message ? ` – ${track.message}` : '';
+            }
+        }
+
+        function mark(track, status, message) {
+            Object.assign(track, { status, message });
+            update();
+        }
+
+        start.addEventListener('click', async () => {
+            if (running) return;
+            if (GM_info.downloadMode !== 'browser') {
+                update('Stelle in Tampermonkey den Download-Modus auf Browser-API und lade diese Seite neu.');
+                return;
+            }
+            if (!navigator.locks) {
+                update('Chrome stellt keine tabübergreifende Sperre für den Mixer bereit.');
+                return;
+            }
+
+            const selected = tracks.filter(track => track.status !== 'done' && track.check.checked);
+            if (!selected.length) return;
+            running = true;
+            details.open = true;
+            update();
+            try {
+                const config = readMixConfig(mixer);
+                for (const track of selected) {
+                    if (active.size >= browserDownloads) await Promise.race(active);
+                    mark(track, 'rendering', 'Wartet auf Mixer oder MP3');
+                    try {
+                        // The basket remembers the latest mix. Hold the lock until this file has its own URL.
+                        const url = await navigator.locks.request('kv-mix-generation', () => renderTrack(track, tracks, config));
+                        const fileKey = url.pathname + url.search;
+                        if (issued.has(fileKey) && issued.get(fileKey) !== track.key) {
+                            throw new Error('Der Server hat denselben Dateilink für mehrere Spuren geliefert.');
+                        }
+                        issued.set(fileKey, track.key);
+                        mark(track, 'saving', 'Chrome lädt die Datei');
+                        const transfer = saveTrack(url)
+                            .then(() => mark(track, 'done', 'Gespeichert'))
+                            .catch(error => mark(track, 'failed', error.message))
+                            .finally(() => active.delete(transfer));
+                        active.add(transfer);
+                    } catch (error) {
+                        mark(track, 'failed', error.message);
+                    }
+                }
+                await Promise.all(active);
+                running = false;
+                update();
+            } catch (error) {
+                running = false;
+                update(error.message);
+            }
+        });
+        update();
+    }
+
+    async function init() {
+        for (let attempt = 0; attempt < 120; attempt++) {
+            const mixer = unsafeWindow.mixer;
+            const tracks = findTracks(mixer);
+            if (tracks) {
+                if (!document.getElementById('kv-track-downloader')) mount(mixer, tracks);
+                return;
+            }
+            await wait(250);
+        }
+    }
+
+    void init();
 })();
