@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Karaoke Track Downloader
 // @namespace    https://karaoke-version.de/
-// @version      2.3.1
-// @description  Lädt die einzelnen Spuren eines gekauften individuellen Playbacks herunter.
+// @version      2.4.0
+// @description  Downloads the individual tracks of a purchased custom backing track.
 // @match        https://www.karaoke-version.de/custombackingtrack/*/*.html*
 // @match        https://karaoke-version.de/custombackingtrack/*/*.html*
 // @run-at       document-idle
@@ -36,7 +36,7 @@
             if (!rows.includes(row) || row.dataset.index !== String(index)) return null;
             const caption = row.querySelector('.track__caption');
             const label = caption?.querySelector('.custom__mixer-track-caption-name') || caption;
-            const name = label?.textContent.trim() || `Spur ${index + 1}`;
+            const name = label?.textContent.trim() || `Track ${index + 1}`;
             return { key: index + 1, name, status: 'pending' };
         });
         return tracks.every(Boolean) ? tracks : null;
@@ -45,14 +45,14 @@
     function sameOriginUrl(value, base) {
         const url = new URL(value, base);
         if (url.origin !== location.origin || url.username || url.password) {
-            throw new Error('Unerwartete Adresse für die Mix-Erzeugung.');
+            throw new Error('Unexpected address for mix generation.');
         }
         return url;
     }
 
     function readMixConfig(mixer) {
         if (!mixerBox.querySelector(buttonSelector) || typeof mixer.getMixCallback !== 'function') {
-            throw new Error('Der Download ist für diesen Mixer nicht verfügbar.');
+            throw new Error('Download is not available for this mixer.');
         }
 
         // The site's callback supplies the identifiers for the purchased copy.
@@ -75,7 +75,7 @@
             !/^[1-9]\d*$/.test(String(s)) || !/^[1-9]\d*$/.test(String(prodid)) ||
             begin.pathname !== '/my/begin_download.html' ||
             begin.searchParams.get('id') !== String(prodid) || begin.searchParams.get('famid') !== '5') {
-            throw new Error('Die Seite hat keinen erkannten Download für ein gekauftes Playback geliefert.');
+            throw new Error('The page did not return a recognized download for a purchased backing track.');
         }
         return { params: config.params, begin, pitch: mixer.pitch };
     }
@@ -84,7 +84,7 @@
     class QueuePause extends Error {}
 
     function pauseQueue(reason, until = Date.now() + 60000) {
-        const message = `${reason} · Frühester neuer Versuch: ${new Date(until).toLocaleString('de-DE')}.`;
+        const message = `${reason} · Earliest retry: ${new Date(until).toLocaleString()}.`;
         localStorage.setItem(pauseKey, JSON.stringify({ until, message }));
         return new QueuePause(message);
     }
@@ -113,7 +113,7 @@
             }
             if (response?.ok) return response;
 
-            const reason = response ? `HTTP ${response.status}` : 'Netzwerkfehler oder Zeitüberschreitung';
+            const reason = response ? `HTTP ${response.status}` : 'Network error or timeout';
             const retryAfter = response?.headers.get('Retry-After');
             const serverDelay = /^\d+$/.test(retryAfter) ? Number(retryAfter) * 1000 : Date.parse(retryAfter) - Date.now();
             if (response?.status === 429 || (response?.status === 503 && retryAfter)) {
@@ -128,7 +128,7 @@
                 throw pause;
             }
             if (response?.status === 401 || response?.status === 403) {
-                throw pauseQueue(`${phase} · ${reason}. Bitte Anmeldung und Download auf der Songseite prüfen`);
+                throw pauseQueue(`${phase} · ${reason}. Please check that you are signed in and can download from the song page`);
             }
             if (response && !retryable.includes(response.status)) {
                 throw new Error(`${phase} · ${reason}`);
@@ -155,14 +155,14 @@
             precount: 0,
             pitch: config.pitch,
         });
-        await request(mix, 'Mix speichern');
+        await request(mix, 'Saving mix');
 
         let statusUrl = config.begin;
         let incompleteResponses = 0;
         const deadline = Date.now() + 150000;
         for (;;) {
             // When a mix finishes, the status endpoint can redirect to the final download response.
-            const response = await request(statusUrl, 'MP3 vorbereiten', { followRedirects: true });
+            const response = await request(statusUrl, 'Preparing MP3', { followRedirects: true });
             const responseUrl = sameOriginUrl(response.url, statusUrl);
             let file = response.headers.get('x-file-href');
             // The website spells this response header "mutli".
@@ -176,7 +176,7 @@
                     const notice = html.querySelector('[role="alert"], .alert-danger, .alert-warning, h1, h2, h3')
                         ?.textContent.trim().replace(/\s+/g, ' ').slice(0, 180);
                     if (notice || incompleteResponses >= 2 || Date.now() + 10000 >= deadline) {
-                        throw pauseQueue(notice || 'Die Seite meldet keinen Downloadstatus');
+                        throw pauseQueue(notice || 'The page reports no download status');
                     }
                     // Recheck this purchased mix without submitting it a second time.
                     incompleteResponses++;
@@ -190,12 +190,12 @@
                 const isFileHost = url.origin === location.origin || /(^|\.)recis\.io$/.test(url.hostname);
                 if (url.protocol !== 'https:' || !isFileHost || url.username || url.password ||
                     !/\.mp3$/i.test(url.pathname)) {
-                    throw new Error('Die Seite hat keinen erkannten MP3-Dateilink geliefert.');
+                    throw new Error('The page did not return a recognized MP3 file link.');
                 }
                 return url;
             }
 
-            if (Date.now() + 10000 >= deadline) throw pauseQueue('Die MP3-Erzeugung dauert zu lange');
+            if (Date.now() + 10000 >= deadline) throw pauseQueue('MP3 generation is taking too long');
             statusUrl = sameOriginUrl(next, responseUrl);
             await wait(10000);
         }
@@ -221,7 +221,7 @@
             const fail = message => reject(new Error(message));
             let download;
             const timeout = setTimeout(() => {
-                fail('Chrome hat den Download nach 3 Minuten nicht bestätigt.');
+                fail('Chrome did not confirm the download within 3 minutes.');
                 download?.abort?.();
             }, 180000);
             try {
@@ -233,9 +233,9 @@
                     onload: () => { clearTimeout(timeout); resolve(); },
                     onerror: result => {
                         clearTimeout(timeout);
-                        fail(`Download fehlgeschlagen (${result?.error || 'Chrome'}).`);
+                        fail(`Download failed (${result?.error || 'Chrome'}).`);
                     },
-                    ontimeout: () => { clearTimeout(timeout); fail('Zeitüberschreitung beim Download.'); },
+                    ontimeout: () => { clearTimeout(timeout); fail('Download timed out.'); },
                 });
             } catch (error) {
                 clearTimeout(timeout);
@@ -257,7 +257,7 @@
         summary.setAttribute('role', 'status');
         const details = document.createElement('details');
         const title = document.createElement('summary');
-        title.textContent = `${tracks.length} Spuren und Downloadstatus`;
+        title.textContent = `${tracks.length} tracks and download status`;
         const list = document.createElement('ul');
         const active = new Set();
         const issued = new Map();
@@ -273,7 +273,7 @@
             } catch { /* The current tab can still track its downloads in memory. */ }
             for (const track of tracks) {
                 const done = saved.has(track.key);
-                Object.assign(track, { status: done ? 'done' : 'pending', message: done ? 'Gespeichert' : '' });
+                Object.assign(track, { status: done ? 'done' : 'pending', message: done ? 'Saved' : '' });
             }
         }
         restoreProgress();
@@ -300,9 +300,9 @@
             const failed = tracks.filter(track => track.status === 'failed').length;
             const selected = tracks.filter(track => track.status !== 'done' && track.check.checked).length;
             start.disabled = running || selected === 0;
-            start.textContent = running ? 'Spuren werden verarbeitet …'
-                : `${selected} ${selected === 1 ? 'Spur' : 'Spuren'} ${failed ? 'erneut versuchen' : 'herunterladen'}`;
-            summary.textContent = message || [`${done} von ${tracks.length} gespeichert${failed ? ` · ${failed} fehlgeschlagen` : ''}`, paused].filter(Boolean).join(' · ');
+            start.textContent = running ? 'Processing tracks …'
+                : `${failed ? 'Retry' : 'Download'} ${selected} ${selected === 1 ? 'track' : 'tracks'}`;
+            summary.textContent = message || [`${done} of ${tracks.length} saved${failed ? ` · ${failed} failed` : ''}`, paused].filter(Boolean).join(' · ');
             for (const track of tracks) {
                 track.check.disabled = running || track.status === 'done';
                 track.result.textContent = track.message ? ` – ${track.message}` : '';
@@ -323,11 +323,11 @@
         start.addEventListener('click', async () => {
             if (running) return;
             if (GM_info.downloadMode !== 'browser') {
-                update('Stelle in Tampermonkey den Download-Modus auf Browser-API und lade diese Seite neu.');
+                update('Set the Tampermonkey download mode to Browser API and reload this page.');
                 return;
             }
             if (!navigator.locks) {
-                update('Chrome stellt keine tabübergreifende Sperre für den Mixer bereit.');
+                update('Chrome does not provide a cross-tab lock for the mixer.');
                 return;
             }
 
@@ -345,25 +345,25 @@
                 const selected = tracks.filter(track => track.status !== 'done' && track.check.checked);
                 for (const track of selected) {
                     if (active.size >= browserDownloads) await Promise.race(active);
-                    mark(track, 'rendering', 'Wartet auf Mixer oder MP3');
+                    mark(track, 'rendering', 'Waiting for mixer or MP3');
                     try {
                         // The basket remembers the latest mix. Hold the lock until this file has its own URL.
                         const url = await navigator.locks.request('kv-mix-generation', () => renderTrack(track, tracks, config));
                         const fileKey = url.pathname + url.search;
                         if (issued.has(fileKey) && issued.get(fileKey) !== track.key) {
-                            throw new Error('Der Server hat denselben Dateilink für mehrere Spuren geliefert.');
+                            throw new Error('The server returned the same file link for several tracks.');
                         }
                         issued.set(fileKey, track.key);
-                        mark(track, 'saving', 'Chrome lädt die Datei');
+                        mark(track, 'saving', 'Chrome is saving the file');
                         const transfer = saveTrack(url, folder)
-                            .then(() => mark(track, 'done', 'Gespeichert'))
+                            .then(() => mark(track, 'done', 'Saved'))
                             .catch(error => mark(track, 'failed', error.message))
                             .finally(() => active.delete(transfer));
                         active.add(transfer);
                     } catch (error) {
                         if (error instanceof QueuePause) {
-                            paused = `Pausiert: ${error.message}`;
-                            mark(track, 'pending', 'Ausstehend');
+                            paused = `Paused: ${error.message}`;
+                            mark(track, 'pending', 'Pending');
                             break;
                         }
                         mark(track, 'failed', error.message);

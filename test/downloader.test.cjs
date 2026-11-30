@@ -176,7 +176,7 @@ test('an ambiguous shop link requires a purchased mix configuration before mount
     const previouslyPurchased = setup();
     previouslyPurchased.setMixAction('add');
     await previouslyPurchased.start.callbacks.click();
-    assert.match(previouslyPurchased.summary.textContent, /gekauftes Playback/);
+    assert.match(previouslyPurchased.summary.textContent, /purchased backing track/);
     assert.equal(previouslyPurchased.calls.length, 0);
 });
 
@@ -189,18 +189,18 @@ test('Tampermonkey update checks and downloads target the same published GitHub 
 test('no mix is rendered while browser download support is unavailable', async () => {
     const run = setup({ mode: 'native' });
     await run.start.callbacks.click();
-    assert.match(run.summary.textContent, /Browser-API/);
+    assert.match(run.summary.textContent, /Browser API/);
     assert.equal(run.calls.length, 0);
 });
 
 test('recovers from a 503, polls, limits overlap, and retries only failed tracks', async () => {
     const run = setup();
     assert.equal(run.calls.length, 0);
-    assert.equal(run.start.textContent, '5 Spuren herunterladen');
+    assert.equal(run.start.textContent, 'Download 5 tracks');
     const batch = run.start.callbacks.click();
     const redundantStart = run.start.callbacks.click();
     await Promise.all([batch, redundantStart]);
-    assert.equal(run.summary.textContent, '3 von 5 gespeichert · 2 fehlgeschlagen');
+    assert.equal(run.summary.textContent, '3 of 5 saved · 2 failed');
     assert.equal(run.basketAttempts.get(1), 2);
     assert.equal(run.basketAttempts.get(4), 1);
     assert.ok(run.calls.some(url => url.pathname === '/my/waitfor_build_multi.php'));
@@ -211,7 +211,7 @@ test('recovers from a 503, polls, limits overlap, and retries only failed tracks
     assert.equal(run.mixer.parameters.bkac, undefined);
     run.fixFailures();
     await run.start.callbacks.click();
-    assert.equal(run.summary.textContent, '5 von 5 gespeichert');
+    assert.equal(run.summary.textContent, '5 of 5 saved');
     assert.equal(run.start.disabled, true);
     assert.deepEqual([...run.fileAttempts.entries()], [[1, 1], [2, 1], [3, 2], [5, 1], [4, 1]]);
 });
@@ -220,7 +220,7 @@ test('does not accept MP3 links from a redirected status response on a different
     const run = setup({ redirectedOrigin: 'https://example.test' });
     run.fixFailures();
     await run.start.callbacks.click();
-    assert.equal(run.summary.textContent, '4 von 5 gespeichert · 1 fehlgeschlagen');
+    assert.equal(run.summary.textContent, '4 of 5 saved · 1 failed');
     assert.equal(run.fileAttempts.has(1), false);
 });
 
@@ -232,20 +232,20 @@ test('supports downloading only selected missing tracks without changing mix dim
         checkbox.checked = index === 4;
         checkbox.callbacks.change();
     }
-    assert.equal(run.start.textContent, '1 Spur herunterladen');
+    assert.equal(run.start.textContent, 'Download 1 track');
     await run.start.callbacks.click();
     assert.deepEqual([...run.fileAttempts.keys()], [5]);
-    assert.equal(run.summary.textContent, '1 von 5 gespeichert');
+    assert.equal(run.summary.textContent, '1 of 5 saved');
 });
 
 test('rejects a file URL that is reused for a different track', async () => {
     const run = setup({ duplicate: true });
     run.fixFailures();
     await run.start.callbacks.click();
-    assert.equal(run.summary.textContent, '4 von 5 gespeichert · 1 fehlgeschlagen');
+    assert.equal(run.summary.textContent, '4 of 5 saved · 1 failed');
     assert.equal(run.fileAttempts.has(2), false);
     const [, list] = run.details.children;
-    assert.match(list.children[1].children[1].textContent, /denselben Dateilink/);
+    assert.match(list.children[1].children[1].textContent, /same file link/);
 });
 
 test('different artists get different song folders and encoded separators stay within one segment', async () => {
@@ -256,7 +256,7 @@ test('different artists get different song folders and encoded separators stay w
     });
     run.fixFailures();
     await run.start.callbacks.click();
-    assert.equal(run.summary.textContent, '5 von 5 gespeichert');
+    assert.equal(run.summary.textContent, '5 of 5 saved');
     assert.equal(run.transfers[0].name.split('/').length, 3);
 });
 
@@ -269,7 +269,7 @@ test('temporary empty status is rechecked without another basket edit; manual MP
     await run.start.callbacks.click();
     assert.equal(checks, 2);
     assert.equal(run.basketAttempts.get(2), 1);
-    assert.equal(run.summary.textContent, '5 von 5 gespeichert');
+    assert.equal(run.summary.textContent, '5 of 5 saved');
 });
 
 test('a server pause stops all tabs and a reload retains only confirmed transfers for that pitch', async () => {
@@ -278,20 +278,20 @@ test('a server pause stops all tabs and a reload retains only confirmed transfer
     run.fixFailures();
     const before = Date.now();
     await run.start.callbacks.click();
-    assert.match(run.summary.textContent, /1 von 5 gespeichert .*Pausiert.*429/);
+    assert.match(run.summary.textContent, /1 of 5 saved .*Paused.*429/);
     assert.ok(JSON.parse([...local.values()][0]).until >= before + 300000);
     assert.deepEqual([...run.basketAttempts.keys()], [1, 2]);
     const reload = setup({ local, session });
-    assert.equal(reload.start.textContent, '4 Spuren herunterladen');
+    assert.equal(reload.start.textContent, 'Download 4 tracks');
     const other = setup({ local });
     await other.start.callbacks.click();
     assert.equal(other.calls.length, 0);
-    assert.equal(setup({ session, pitch: 2 }).start.textContent, '5 Spuren herunterladen');
+    assert.equal(setup({ session, pitch: 2 }).start.textContent, 'Download 5 tracks');
     local.clear();
     reload.fixFailures();
     await reload.start.callbacks.click();
     assert.deepEqual([...reload.basketAttempts.keys()], [2, 3, 4, 5]);
-    assert.equal(reload.summary.textContent, '5 von 5 gespeichert');
+    assert.equal(reload.summary.textContent, '5 of 5 saved');
 });
 
 test('a status without a recognized link is bounded and leaves the queue pending', async () => {
@@ -301,8 +301,8 @@ test('a status without a recognized link is bounded and leaves the queue pending
     await run.start.callbacks.click();
     assert.equal(checks, 3);
     assert.equal(run.transfers.length, 0);
-    assert.match(run.summary.textContent, /0 von 5 gespeichert .*Pausiert/);
-    assert.equal(run.start.textContent, '5 Spuren herunterladen');
+    assert.match(run.summary.textContent, /0 of 5 saved .*Paused/);
+    assert.equal(run.start.textContent, 'Download 5 tracks');
 });
 
 test('a short explicit cooldown on a status check can finish without resubmitting the mix', async () => {
@@ -315,7 +315,7 @@ test('a short explicit cooldown on a status check can finish without resubmittin
     await run.start.callbacks.click();
     assert.equal(checks, 2);
     assert.equal(run.basketAttempts.get(5), 1);
-    assert.equal(run.summary.textContent, '5 von 5 gespeichert');
+    assert.equal(run.summary.textContent, '5 of 5 saved');
 });
 
 test('a change of pitch enables downloading again after a completed batch', async () => {
@@ -325,10 +325,10 @@ test('a change of pitch enables downloading again after a completed batch', asyn
     run.mixer.pitch = 2;
     run.root.callbacks.click();
     assert.equal(run.start.disabled, false);
-    assert.equal(run.summary.textContent, '0 von 5 gespeichert');
+    assert.equal(run.summary.textContent, '0 of 5 saved');
     run.mixer.pitch = -2;
     run.root.callbacks.click();
-    assert.equal(run.summary.textContent, '5 von 5 gespeichert');
+    assert.equal(run.summary.textContent, '5 of 5 saved');
 });
 
 test('observed first-byte timeout with Retry-After zero retries the identical basket edit', async () => {
@@ -338,12 +338,12 @@ test('observed first-byte timeout with Retry-After zero retries the identical ba
     assert.equal(run.basketAttempts.get(2), 2);
     const edits = run.calls.filter(url => url.pathname === '/basket.php' && url.searchParams.get('trackslevels').includes('2,100'));
     assert.equal(edits[0].href, edits[1].href);
-    assert.equal(run.summary.textContent, '5 von 5 gespeichert');
+    assert.equal(run.summary.textContent, '5 of 5 saved');
 });
 
 test('persistent origin failures stop the batch after bounded retries', async () => {
     const run = setup({ basketReply: () => ({ status: 503 }) });
     await run.start.callbacks.click();
     assert.deepEqual([...run.basketAttempts.entries()], [[1, 3]]);
-    assert.match(run.summary.textContent, /0 von 5 gespeichert .*Pausiert.*503/);
+    assert.match(run.summary.textContent, /0 of 5 saved .*Paused.*503/);
 });
